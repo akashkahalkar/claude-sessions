@@ -5,11 +5,14 @@
   cs -H [query]     only sessions started in the current folder
   cs -g TEXT        full-text search: sessions whose transcript contains TEXT
   cs -l             print the list (no picker)
+  cs -y ...         delete without asking to confirm (combine with the options above)
 
 Keys in the picker:
   enter   resume (cd to the session's folder, then `claude --resume <id>`)
   ctrl-f  fork   (resume with --fork-session, original stays untouched)
-  ctrl-d  delete (asks to confirm)
+  tab     select / unselect (space does the same while the search box is empty)
+  ctrl-d  delete the selected sessions, or the current one if none is selected
+          (asks once to confirm; with -y it doesn't, except for sessions written in the last minute)
   ctrl-y  copy session id to clipboard
   ctrl-/  toggle preview
 The search (exact words, space = AND, ! = NOT) matches title, folder and every prompt you typed in the session.
@@ -164,18 +167,38 @@ def ask(msg):
         return inp.readline().strip()
 
 
-def delete(sid):
+def delete(sids, yes=False):
     try:
-        i = find(sid)
-        if ask(f"\nDelete \033[1m{one_line(title(i))[:60]}\033[0m ({sid[:8]}, {short(i['cwd'])})? [y/N] ").lower() != "y":
+        by_id = {i["id"]: i for i in load()}
+        picked = [by_id[s] for s in sids if s in by_id]
+        if not picked:
             return
-        if time.time() - i["mtime"] < 60 and ask(
+        recent = [i for i in picked if time.time() - i["mtime"] < 60]
+        if not yes:
+            if len(picked) == 1:
+                i = picked[0]
+                msg = f"\nDelete \033[1m{one_line(title(i))[:60]}\033[0m ({i['id'][:8]}, {short(i['cwd'])})? [y/N] "
+            else:
+                lines = "\n".join(f"  {i['id'][:8]}  {short(i['cwd'])[-28:]:<28}  {one_line(title(i))[:50]}" for i in picked)
+                msg = f"\nDelete these {len(picked)} sessions?\n{lines}\n[y/N] "
+            if ask(msg).lower() != "y":
+                return
+        if recent and ask(
+                f"{len(recent)} of these was written in the last minute (maybe still open). Delete it too? [y/N] "
+                if len(picked) > 1 else
                 "Session was written in the last minute (maybe still open). Really delete? [y/N] ").lower() != "y":
-            return
-        os.remove(i["path"])
-        side = i["path"][:-6]  # sibling folder with tool results / subagents
-        if os.path.isdir(side):
-            shutil.rmtree(side)
+            picked = [i for i in picked if i not in recent]
+        errors = []
+        for i in picked:
+            try:
+                os.remove(i["path"])
+                side = i["path"][:-6]  # sibling folder with tool results / subagents
+                if os.path.isdir(side):
+                    shutil.rmtree(side)
+            except OSError as e:
+                errors.append(f"{i['id'][:8]}: {e}")
+        if errors:
+            raise RuntimeError("; ".join(errors))
     except (Exception, SystemExit) as e:
         # fzf redraws right after, so hold the error on screen
         try:
@@ -225,11 +248,14 @@ def main(argv):
     if argv[:1] == ["--preview"]:
         return preview(argv[1])
     if argv[:1] == ["--delete"]:
-        return delete(argv[1])
+        yes = argv[1:2] == ["--yes"]
+        return delete(argv[2:] if yes else argv[1:], yes)
     if argv[:1] in (["-h"], ["--help"]):
         return print(__doc__.strip())
 
-    mode, query = [], ""
+    mode, query, yes = [], "", False
+    if argv[:1] == ["-y"]:
+        yes, argv = True, argv[1:]
     if argv[:1] == ["-H"]:
         mode, argv = ["--here"], argv[1:]
     elif argv[:1] == ["-g"]:
@@ -249,6 +275,8 @@ def main(argv):
     q = lambda s: "'" + s.replace("'", "'\\''") + "'"
     lister = " ".join(q(x) for x in [sys.executable, SELF, "--rows", *mode])
     me = f"{q(sys.executable)} {q(SELF)}"
+    # space selects when the search box is empty, otherwise it types a space (space = AND in the search)
+    space = 'transform:[ -z "$FZF_QUERY" ] && echo toggle+down || echo "put( )"'
     data = subprocess.run(["sh", "-c", lister], capture_output=True, text=True).stdout
     if not data.strip():
         sys.exit("cs: no sessions found")
@@ -256,9 +284,10 @@ def main(argv):
         "fzf", "--ansi", "--exact", "--delimiter", "\t", "--with-nth", "2..", "--no-hscroll",
         "--layout", "reverse", "--height", "100%", "--query", query,
         "--prompt", "session> ", "--info", "inline-right",
-        "--header", "enter resume · ctrl-f fork · ctrl-d delete · ctrl-y copy id · ctrl-/ preview",
+        "--header", "enter resume · ctrl-f fork · tab/space select · ctrl-d delete · ctrl-y copy id · ctrl-/ preview",
         "--preview", f"{me} --preview {{1}}", "--preview-window", "down,45%,wrap",
-        "--bind", f"ctrl-d:execute({me} --delete {{1}})+reload({lister})",
+        "--multi", "--bind", f"space:{space}",
+        "--bind", f"ctrl-d:execute({me} --delete{' --yes' if yes else ''} {{+1}})+clear-selection+reload({lister})",
         "--bind", f"ctrl-y:execute-silent(printf %s {{1}} | {clip()})",
         "--bind", "ctrl-/:toggle-preview",
         "--expect", "ctrl-f",

@@ -27,13 +27,15 @@ cs [query]        open the picker (all projects), optional starting search
 cs -H [query]     only sessions started in the current folder
 cs -g TEXT        full-text search: sessions whose transcript contains TEXT
 cs -l             print the list (no picker)
+cs -y ...         delete without asking to confirm (combine with the options above)
 ```
 
 | Key      | Action                                                        |
 |----------|---------------------------------------------------------------|
 | `enter`  | resume: `cd` to the session's folder, then `claude --resume <id>` |
 | `ctrl-f` | fork: resume with `--fork-session`, the original stays untouched |
-| `ctrl-d` | delete (asks to confirm)                                      |
+| `tab`    | select / unselect a session (`space` does the same while the search box is empty) |
+| `ctrl-d` | delete the selected sessions, or the current one if none is selected (asks once to confirm) |
 | `ctrl-y` | copy the session id to the clipboard                          |
 | `ctrl-/` | toggle the preview                                            |
 
@@ -43,7 +45,7 @@ The search uses exact words: a space means AND and `!` means NOT. It matches the
 
 `cs` reads the transcripts in `~/.claude/projects/*/*.jsonl` and caches what it parses in `~/.cache/cs-sessions.json`, keyed by each file's mtime and size, so later runs are fast.
 
-**Delete is permanent.** It removes the session's `.jsonl` file and the sibling folder that holds its tool results and subagents. If the session was written in the last minute (it might still be open), `cs` asks a second time before deleting.
+**Delete is permanent.** It removes the session's `.jsonl` file and the sibling folder that holds its tool results and subagents. If a session was written in the last minute (it might still be open), `cs` asks a second time before deleting it, even with `-y`.
 
 ## Compatibility
 
